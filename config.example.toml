@@ -625,6 +625,11 @@ level = "info" # debug, info, warn, error
 
 [[projects]]
 name = "my-backend"
+# enabled = true                  # Set to false to mute this project at startup without removing its config.
+#                                   # Toggle from the web UI ("Disable" in Danger Zone) or `cc-connect project disable <name>`.
+#                                   # Disabled projects are skipped at startup; daemon restart required to apply.
+#                                   # 设为 false 时，该项目在启动时被跳过，且不会接收任何消息。
+#                                   # 可通过 Web UI（设置页"危险操作"区域）或 `cc-connect project disable <name>` 切换，需重启生效。
 # show_context_indicator = false  # Hide the “[ctx: ~N%]” suffix on assistant replies (default: true / show)
 #                                   # 不在助手回复末尾显示「[ctx: ~N%]」上下文占用提示（默认 true 显示）
 # reply_footer = false             # Hide the Codex-like footer on assistant replies (default: true / show)
