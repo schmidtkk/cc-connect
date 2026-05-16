@@ -30,6 +30,14 @@ var (
 	buildTime = "unknown"
 )
 
+// projectIsEnabled returns false only when the project explicitly sets
+// `enabled = false` in config.toml. A nil pointer (field omitted) means
+// enabled, preserving backward compatibility with configs written before
+// this flag existed.
+func projectIsEnabled(p config.ProjectConfig) bool {
+	return p.Enabled == nil || *p.Enabled
+}
+
 // defaultResetOnIdleMins is applied when a project does not set
 // reset_on_idle_mins. After this many minutes of user inactivity, cc-connect
 // rotates to a fresh session for the next message instead of resuming the
@@ -215,9 +223,15 @@ func main() {
 
 	engines := make([]*core.Engine, 0, len(cfg.Projects))
 	effectiveWorkDirs := make([]string, 0, len(cfg.Projects))
+	// enabledProjects stays parallel with engines/effectiveWorkDirs after
+	// disabled projects are skipped. Downstream loops (cron, heartbeat,
+	// bridge, webhook, management, API) MUST iterate this slice — not
+	// cfg.Projects — when pairing each engine with its project config.
+	// See projectIsEnabled() and the all-disabled regression test.
+	enabledProjects := make([]config.ProjectConfig, 0, len(cfg.Projects))
 
 	for _, proj := range cfg.Projects {
-		if proj.Enabled != nil && !*proj.Enabled {
+		if !projectIsEnabled(proj) {
 			slog.Info("project disabled in config, skipping", "project", proj.Name)
 			continue
 		}
@@ -770,6 +784,7 @@ func main() {
 
 		engines = append(engines, engine)
 		effectiveWorkDirs = append(effectiveWorkDirs, effectiveWorkDir)
+		enabledProjects = append(enabledProjects, proj)
 	}
 
 	// Start cron scheduler
@@ -787,14 +802,16 @@ func main() {
 			cronSched.SetDefaultSessionMode(cfg.Cron.SessionMode)
 		}
 		for i, e := range engines {
-			cronSched.RegisterEngine(cfg.Projects[i].Name, e)
+			cronSched.RegisterEngine(enabledProjects[i].Name, e)
 			e.SetCronScheduler(cronSched)
 		}
 	}
 
-	// Start heartbeat scheduler
+	// Start heartbeat scheduler — iterate enabledProjects, not cfg.Projects,
+	// so disabled projects (which have no corresponding engine slot) are
+	// skipped and engines[i] stays in bounds.
 	heartbeatSched := core.NewHeartbeatScheduler(cfg.DataDir)
-	for i, proj := range cfg.Projects {
+	for i, proj := range enabledProjects {
 		hbCfg := buildHeartbeatConfig(proj.Heartbeat)
 		if hbCfg.Enabled {
 			heartbeatSched.Register(proj.Name, hbCfg, engines[i], effectiveWorkDirs[i])
@@ -846,8 +863,8 @@ func main() {
 			os.Exit(1)
 		}
 		for i, e := range engines {
-			bp := bridgeSrv.NewPlatform(cfg.Projects[i].Name)
-			bridgeSrv.RegisterEngine(cfg.Projects[i].Name, e, bp)
+			bp := bridgeSrv.NewPlatform(enabledProjects[i].Name)
+			bridgeSrv.RegisterEngine(enabledProjects[i].Name, e, bp)
 			e.AddPlatform(bp)
 		}
 		bridgeSrv.Start()
@@ -866,7 +883,7 @@ func main() {
 		}
 		webhookSrv = core.NewWebhookServer(port, cfg.Webhook.Token, path)
 		for i, e := range engines {
-			webhookSrv.RegisterEngine(cfg.Projects[i].Name, e)
+			webhookSrv.RegisterEngine(enabledProjects[i].Name, e)
 		}
 		webhookSrv.Start()
 	}
@@ -880,7 +897,7 @@ func main() {
 		}
 		mgmtSrv = core.NewManagementServer(port, cfg.Management.Token, cfg.Management.CORSOrigins)
 		for i, e := range engines {
-			mgmtSrv.RegisterEngine(cfg.Projects[i].Name, e)
+			mgmtSrv.RegisterEngine(enabledProjects[i].Name, e)
 		}
 		if cronSched != nil {
 			mgmtSrv.SetCronScheduler(cronSched)
@@ -1065,14 +1082,14 @@ func main() {
 		dirHistory := core.NewDirHistory(cfg.DataDir)
 
 		for i, e := range engines {
-			apiSrv.RegisterEngine(cfg.Projects[i].Name, e)
+			apiSrv.RegisterEngine(enabledProjects[i].Name, e)
 			e.SetRelayManager(relayMgr)
 			e.SetDirHistory(dirHistory)
 
 			// Ensure initial work_dir is in history
 			if initWorkDir := effectiveWorkDirs[i]; initWorkDir != "" {
-				if !dirHistory.Contains(cfg.Projects[i].Name, initWorkDir) {
-					dirHistory.Add(cfg.Projects[i].Name, initWorkDir)
+				if !dirHistory.Contains(enabledProjects[i].Name, initWorkDir) {
+					dirHistory.Add(enabledProjects[i].Name, initWorkDir)
 				}
 			}
 		}

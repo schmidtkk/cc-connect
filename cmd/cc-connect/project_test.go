@@ -124,6 +124,33 @@ func TestRunProjectEnable_NameFlag(t *testing.T) {
 	}
 }
 
+func TestProjectIsEnabled(t *testing.T) {
+	// nil pointer = enabled (default; matches existing configs that never
+	// set the field). The runtime panic that motivated this test happened
+	// when the engine-construction loop skipped disabled projects but
+	// downstream loops still indexed cfg.Projects, going out of bounds.
+	// projectIsEnabled is the single source of truth for that decision.
+	cases := []struct {
+		name string
+		in   *bool
+		want bool
+	}{
+		{"nil pointer means enabled", nil, true},
+		{"pointer to true means enabled", boolPtr(true), true},
+		{"pointer to false means disabled", boolPtr(false), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := projectIsEnabled(config.ProjectConfig{Name: "x", Enabled: c.in})
+			if got != c.want {
+				t.Errorf("got=%v want=%v", got, c.want)
+			}
+		})
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
+
 func TestRunProjectList_OutputContents(t *testing.T) {
 	path := writeProjectFixture(t)
 	out := captureStdout(t, func() {
