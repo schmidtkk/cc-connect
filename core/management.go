@@ -27,7 +27,18 @@ type ProjectSettingsUpdate struct {
 	ShowContextIndicator *bool
 	ReplyFooter          *bool
 	InjectSender         *bool
+	Enabled              *bool
 	PlatformAllowFrom    map[string]string
+}
+
+// ConfiguredProjectInfo is the parallel of config.ConfiguredProject (kept here
+// so core/ doesn't import config/). Returned by the configuredProjects callback
+// so handleProjects can include disabled projects (which have no running engine)
+// in the project list.
+type ConfiguredProjectInfo struct {
+	Name      string
+	AgentType string
+	Enabled   bool
 }
 
 // ManagementServer provides an HTTP REST API for external management tools
@@ -52,6 +63,7 @@ type ManagementServer struct {
 	removeProject        func(projectName string) error
 	saveProjectSettings  func(projectName string, update ProjectSettingsUpdate) error
 	getProjectConfig     func(projectName string) map[string]any
+	configuredProjects   func() []ConfiguredProjectInfo
 	saveProviderRefs     func(projectName string, refs []string) error
 	configFilePath       string
 	getGlobalSettings    func() map[string]any
@@ -114,6 +126,14 @@ func (m *ManagementServer) SetSaveProjectSettings(fn func(string, ProjectSetting
 
 func (m *ManagementServer) SetGetProjectConfig(fn func(string) map[string]any) {
 	m.getProjectConfig = fn
+}
+
+// SetConfiguredProjects registers a callback that returns every project listed
+// in config.toml, including disabled ones (which have no running engine).
+// When set, handleProjects merges this list with the running engines so the web
+// UI can surface disabled projects for re-enabling.
+func (m *ManagementServer) SetConfiguredProjects(fn func() []ConfiguredProjectInfo) {
+	m.configuredProjects = fn
 }
 
 func (m *ManagementServer) SetSaveProviderRefs(fn func(string, []string) error) {
@@ -545,29 +565,57 @@ func (m *ManagementServer) handleProjects(w http.ResponseWriter, r *http.Request
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	projects := make([]map[string]any, 0, len(m.engines))
-	for name, e := range m.engines {
+	// renderEngine builds the response entry for a project whose engine is running.
+	renderEngine := func(name string, e *Engine, enabled bool) map[string]any {
 		platNames := make([]string, len(e.platforms))
 		for i, p := range e.platforms {
 			platNames[i] = p.Name()
 		}
-
 		sessCount := len(e.sessions.AllSessions())
-
 		hbEnabled := false
 		if m.heartbeatScheduler != nil {
 			if st := m.heartbeatScheduler.Status(name); st != nil {
 				hbEnabled = st.Enabled
 			}
 		}
-
-		projects = append(projects, map[string]any{
+		return map[string]any{
 			"name":              name,
 			"agent_type":        e.agent.Name(),
 			"platforms":         platNames,
 			"sessions_count":    sessCount,
 			"heartbeat_enabled": hbEnabled,
-		})
+			"enabled":           enabled,
+		}
+	}
+
+	// When the configuredProjects callback is set, iterate the full config list
+	// so disabled projects (which have no engine) still appear. Otherwise fall
+	// back to the legacy engine-only listing for backward compatibility.
+	var projects []map[string]any
+	if m.configuredProjects != nil {
+		all := m.configuredProjects()
+		projects = make([]map[string]any, 0, len(all))
+		for _, cp := range all {
+			if e, ok := m.engines[cp.Name]; ok {
+				projects = append(projects, renderEngine(cp.Name, e, cp.Enabled))
+				continue
+			}
+			// Project exists in config but has no engine — render a minimal,
+			// "disabled" entry so the UI can show a re-enable affordance.
+			projects = append(projects, map[string]any{
+				"name":              cp.Name,
+				"agent_type":        cp.AgentType,
+				"platforms":         []string{},
+				"sessions_count":    0,
+				"heartbeat_enabled": false,
+				"enabled":           cp.Enabled,
+			})
+		}
+	} else {
+		projects = make([]map[string]any, 0, len(m.engines))
+		for name, e := range m.engines {
+			projects = append(projects, renderEngine(name, e, true))
+		}
 	}
 	mgmtJSON(w, http.StatusOK, map[string]any{"projects": projects})
 }
@@ -604,6 +652,13 @@ func (m *ManagementServer) handleProjectRoutes(w http.ResponseWriter, r *http.Re
 	engine, ok := m.engines[projName]
 	m.mu.RUnlock()
 	if !ok {
+		// Engine isn't running. If the project exists in config (i.e. it's
+		// disabled), allow the detail endpoint to serve a minimal payload and
+		// the PATCH endpoint to re-enable it. Everything else still 404s.
+		if sub == "" && m.isConfiguredProject(projName) {
+			m.handleProjectDetailDisabled(w, r, projName)
+			return
+		}
 		mgmtError(w, http.StatusNotFound, fmt.Sprintf("project not found: %s", projName))
 		return
 	}
@@ -630,6 +685,116 @@ func (m *ManagementServer) handleProjectRoutes(w http.ResponseWriter, r *http.Re
 	default:
 		mgmtError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// isConfiguredProject reports whether projName appears in config.toml, as
+// reported by the configuredProjects callback. Returns false (and the request
+// 404s) when the callback is unset, preserving legacy behavior.
+func (m *ManagementServer) isConfiguredProject(projName string) bool {
+	if m.configuredProjects == nil {
+		return false
+	}
+	for _, cp := range m.configuredProjects() {
+		if cp.Name == projName {
+			return true
+		}
+	}
+	return false
+}
+
+// handleProjectDetailDisabled serves /projects/{name} for projects that exist
+// in config.toml but have no running engine (i.e. enabled = false). Supports:
+//
+//   - GET: minimal payload with name/agent_type/enabled/settings, mirroring the
+//     fields used by the web UI's detail page to render the "disabled" banner
+//     and the Enable button.
+//   - PATCH: only the "enabled" field is honored; everything else requires a
+//     running engine and returns 400.
+//   - DELETE: same as the engine-present path.
+func (m *ManagementServer) handleProjectDetailDisabled(w http.ResponseWriter, r *http.Request, name string) {
+	if r.Method == http.MethodGet {
+		data := map[string]any{
+			"name":              name,
+			"enabled":           false,
+			"sessions_count":    0,
+			"active_session_keys": []string{},
+			"platforms":         []map[string]any{},
+			"heartbeat": map[string]any{
+				"enabled":       false,
+				"paused":        false,
+				"interval_mins": 0,
+				"session_key":   "",
+			},
+			"settings": map[string]any{
+				"language":          "",
+				"admin_from":        "",
+				"disabled_commands": []string{},
+			},
+		}
+		if m.getProjectConfig != nil {
+			if extra := m.getProjectConfig(name); extra != nil {
+				for k, v := range extra {
+					data[k] = v
+				}
+			}
+		}
+		// agent_type may have been overwritten by getProjectConfig; if not,
+		// look it up from the configured list.
+		if _, ok := data["agent_type"]; !ok && m.configuredProjects != nil {
+			for _, cp := range m.configuredProjects() {
+				if cp.Name == name {
+					data["agent_type"] = cp.AgentType
+					break
+				}
+			}
+		}
+		mgmtJSON(w, http.StatusOK, data)
+		return
+	}
+
+	if r.Method == http.MethodPatch {
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			mgmtError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+			return
+		}
+		if body.Enabled == nil {
+			mgmtError(w, http.StatusBadRequest, "only \"enabled\" is patchable while project is disabled; restart daemon after enabling to modify other settings")
+			return
+		}
+		if m.saveProjectSettings != nil {
+			if err := m.saveProjectSettings(name, ProjectSettingsUpdate{Enabled: body.Enabled}); err != nil {
+				slog.Warn("management: failed to persist enabled flag", "project", name, "error", err)
+				mgmtError(w, http.StatusInternalServerError, "failed to persist: "+err.Error())
+				return
+			}
+		}
+		mgmtJSON(w, http.StatusOK, map[string]any{
+			"message":          "settings updated",
+			"restart_required": true,
+		})
+		return
+	}
+
+	if r.Method == http.MethodDelete {
+		if m.removeProject == nil {
+			mgmtError(w, http.StatusNotImplemented, "project removal not configured")
+			return
+		}
+		if err := m.removeProject(name); err != nil {
+			mgmtError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		mgmtJSON(w, http.StatusOK, map[string]any{
+			"message":          fmt.Sprintf("project %q removed from config", name),
+			"restart_required": true,
+		})
+		return
+	}
+
+	mgmtError(w, http.StatusMethodNotAllowed, "GET, PATCH or DELETE only")
 }
 
 func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Request, name string, e *Engine) {
@@ -715,6 +880,7 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 			ShowContextIndicator *bool             `json:"show_context_indicator"`
 			ReplyFooter          *bool             `json:"reply_footer"`
 			InjectSender         *bool             `json:"inject_sender"`
+			Enabled              *bool             `json:"enabled"`
 			PlatformAllowFrom    map[string]string `json:"platform_allow_from"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -763,6 +929,12 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 		}
 
 		restartRequired := false
+		// Toggling the enabled flag requires a restart: when going false→true
+		// we need to construct the engine; when true→false we need to tear it
+		// down (not yet implemented as a hot path).
+		if body.Enabled != nil {
+			restartRequired = true
+		}
 		if body.AgentType != nil && *body.AgentType != e.agent.Name() {
 			registered := ListRegisteredAgents()
 			found := false
@@ -790,6 +962,7 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 				ShowContextIndicator: body.ShowContextIndicator,
 				ReplyFooter:          body.ReplyFooter,
 				InjectSender:         body.InjectSender,
+				Enabled:              body.Enabled,
 				PlatformAllowFrom:    body.PlatformAllowFrom,
 			}
 			if err := m.saveProjectSettings(name, patch); err != nil {

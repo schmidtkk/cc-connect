@@ -303,6 +303,136 @@ func TestMgmt_ProjectPatch(t *testing.T) {
 	}
 }
 
+func TestMgmt_ProjectPatch_Enabled(t *testing.T) {
+	mgmt, ts, _ := testManagementServer(t, "tok")
+
+	// Capture what the engine-side PATCH handler passes through to persistence.
+	var captured ProjectSettingsUpdate
+	mgmt.SetSaveProjectSettings(func(_ string, u ProjectSettingsUpdate) error {
+		captured = u
+		return nil
+	})
+
+	r := mgmtPatch(t, ts.URL+"/api/v1/projects/test-project", "tok", map[string]any{
+		"enabled": false,
+	})
+	if !r.OK {
+		t.Fatalf("patch failed: %s", r.Error)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(r.Data, &data); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if data["restart_required"] != true {
+		t.Fatalf("restart_required = %v, want true", data["restart_required"])
+	}
+	if captured.Enabled == nil || *captured.Enabled != false {
+		t.Fatalf("persisted Enabled = %v, want pointer to false", captured.Enabled)
+	}
+}
+
+func TestMgmt_ProjectsList_IncludesDisabled(t *testing.T) {
+	mgmt, ts, _ := testManagementServer(t, "tok")
+
+	// test-project is the running engine; "muted-project" is disabled.
+	mgmt.SetConfiguredProjects(func() []ConfiguredProjectInfo {
+		return []ConfiguredProjectInfo{
+			{Name: "test-project", AgentType: "stub", Enabled: true},
+			{Name: "muted-project", AgentType: "claudecode", Enabled: false},
+		}
+	})
+
+	r := mgmtGet(t, ts.URL+"/api/v1/projects", "tok")
+	if !r.OK {
+		t.Fatalf("projects list failed: %s", r.Error)
+	}
+	var data struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	if err := json.Unmarshal(r.Data, &data); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(data.Projects) != 2 {
+		t.Fatalf("len = %d, want 2; got %+v", len(data.Projects), data.Projects)
+	}
+	// Order from callback is preserved.
+	if data.Projects[0]["name"] != "test-project" || data.Projects[0]["enabled"] != true {
+		t.Errorf("[0] = %+v, want test-project enabled=true", data.Projects[0])
+	}
+	if data.Projects[1]["name"] != "muted-project" || data.Projects[1]["enabled"] != false {
+		t.Errorf("[1] = %+v, want muted-project enabled=false", data.Projects[1])
+	}
+	if data.Projects[1]["agent_type"] != "claudecode" {
+		t.Errorf("disabled project agent_type = %v, want claudecode", data.Projects[1]["agent_type"])
+	}
+}
+
+func TestMgmt_ProjectDetail_DisabledProject(t *testing.T) {
+	mgmt, ts, _ := testManagementServer(t, "tok")
+	mgmt.SetConfiguredProjects(func() []ConfiguredProjectInfo {
+		return []ConfiguredProjectInfo{
+			{Name: "test-project", AgentType: "stub", Enabled: true},
+			{Name: "muted-project", AgentType: "claudecode", Enabled: false},
+		}
+	})
+
+	// GET on a disabled project must succeed with a minimal payload (rather
+	// than 404), so the web UI can render its detail page with an Enable button.
+	r := mgmtGet(t, ts.URL+"/api/v1/projects/muted-project", "tok")
+	if !r.OK {
+		t.Fatalf("GET disabled project failed: %s", r.Error)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(r.Data, &data); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if data["name"] != "muted-project" {
+		t.Errorf("name = %v, want muted-project", data["name"])
+	}
+	if data["enabled"] != false {
+		t.Errorf("enabled = %v, want false", data["enabled"])
+	}
+	if data["agent_type"] != "claudecode" {
+		t.Errorf("agent_type = %v, want claudecode", data["agent_type"])
+	}
+
+	// PATCH enabled=true on a disabled project persists and signals restart.
+	var captured ProjectSettingsUpdate
+	mgmt.SetSaveProjectSettings(func(_ string, u ProjectSettingsUpdate) error {
+		captured = u
+		return nil
+	})
+	r = mgmtPatch(t, ts.URL+"/api/v1/projects/muted-project", "tok", map[string]any{
+		"enabled": true,
+	})
+	if !r.OK {
+		t.Fatalf("PATCH disabled project failed: %s", r.Error)
+	}
+	if err := json.Unmarshal(r.Data, &data); err != nil {
+		t.Fatalf("unmarshal patch resp: %v", err)
+	}
+	if data["restart_required"] != true {
+		t.Errorf("restart_required = %v, want true", data["restart_required"])
+	}
+	if captured.Enabled == nil || *captured.Enabled != true {
+		t.Errorf("persisted Enabled = %v, want pointer to true", captured.Enabled)
+	}
+
+	// PATCH with a non-enabled field on a disabled project should be rejected.
+	r = mgmtPatch(t, ts.URL+"/api/v1/projects/muted-project", "tok", map[string]any{
+		"language": "zh",
+	})
+	if r.OK {
+		t.Fatal("expected error when patching non-enabled field on disabled project")
+	}
+
+	// Truly unknown project still 404s.
+	r = mgmtGet(t, ts.URL+"/api/v1/projects/nonexistent", "tok")
+	if r.OK {
+		t.Fatal("expected 404 for unknown project")
+	}
+}
+
 func TestMgmt_Sessions(t *testing.T) {
 	_, ts, e := testManagementServer(t, "tok")
 
