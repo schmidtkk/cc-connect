@@ -84,6 +84,9 @@ func main() {
 		case "provider":
 			runProviderCommand(os.Args[2:])
 			return
+		case "project":
+			runProjectCommand(os.Args[2:])
+			return
 		case "send":
 			runSend(os.Args[2:])
 			return
@@ -214,6 +217,10 @@ func main() {
 	effectiveWorkDirs := make([]string, 0, len(cfg.Projects))
 
 	for _, proj := range cfg.Projects {
+		if proj.Enabled != nil && !*proj.Enabled {
+			slog.Info("project disabled in config, skipping", "project", proj.Name)
+			continue
+		}
 		// Inject project-level run_as_user / run_as_env into the agent's
 		// opts map so agents that support isolation can pick them up
 		// without needing their own top-level config plumbing.
@@ -943,10 +950,23 @@ func main() {
 				ShowContextIndicator: u.ShowContextIndicator,
 				ReplyFooter:          u.ReplyFooter,
 				InjectSender:         u.InjectSender,
+				Enabled:              u.Enabled,
 				PlatformAllowFrom:    u.PlatformAllowFrom,
 			})
 		})
 		mgmtSrv.SetGetProjectConfig(config.GetProjectConfigDetails)
+		mgmtSrv.SetConfiguredProjects(func() []core.ConfiguredProjectInfo {
+			src := config.ListConfiguredProjects()
+			out := make([]core.ConfiguredProjectInfo, len(src))
+			for i, p := range src {
+				out[i] = core.ConfiguredProjectInfo{
+					Name:      p.Name,
+					AgentType: p.AgentType,
+					Enabled:   p.Enabled,
+				}
+			}
+			return out
+		})
 		mgmtSrv.SetSaveProviderRefs(config.SaveProviderRefs)
 		mgmtSrv.SetConfigFilePath(configPath)
 		mgmtSrv.SetGetGlobalSettings(config.GetGlobalSettings)
@@ -1355,6 +1375,11 @@ Commands:
     remove           Remove a provider (--project, --name)
     import           Import providers from cc-switch
 
+  project            Enable, disable, or inspect projects in config.toml
+    enable <name>    Re-enable a previously disabled project (requires daemon restart)
+    disable <name>   Mute a project without removing it from config (requires restart)
+    list             List all configured projects with enabled/disabled status
+
   feishu             Setup Feishu/Lark bot credentials
     setup            Smart setup (QR create or bind when --app is provided)
     new              Force QR onboarding to create a new bot
@@ -1430,6 +1455,13 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	}
 	if proj == nil {
 		return nil, fmt.Errorf("project %q not found in config", projName)
+	}
+
+	// If the reloaded config marks this running project as disabled, warn
+	// loudly: hot teardown isn't supported yet, so the engine stays alive
+	// until the daemon restarts.
+	if proj.Enabled != nil && !*proj.Enabled {
+		slog.Warn("project marked disabled in config but engine is running; restart daemon to take effect", "project", projName)
 	}
 
 	// Reload display config (includes legacy quiet → display mapping)
