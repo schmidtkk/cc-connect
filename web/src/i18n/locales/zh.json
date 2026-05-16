@@ -52,6 +52,13 @@
     "deleteConfirm": "确定要删除项目「{{name}}」吗？这将从配置文件中移除该项目。",
     "dangerZone": "危险操作",
     "deleteHint": "从配置文件中移除此项目，需要重启服务。",
+    "enableTitle": "启用项目",
+    "disableTitle": "禁用项目",
+    "enableDisableHint": "在不删除配置的前提下，让该项目在启动时被跳过。需要重启服务生效。",
+    "enableConfirm": "确定要启用项目「{{name}}」吗？重启后将启动其引擎。",
+    "disableConfirm": "确定要禁用项目「{{name}}」吗？重启后将不再启动该项目，也不会接收消息。",
+    "disabledBadge": "已禁用",
+    "disabledBanner": "该项目已禁用，启动时被跳过，当前没有运行中的引擎。启用后将重新开始接收消息。",
     "tabs": {
       "overview": "概览",
       "providers": "服务商",

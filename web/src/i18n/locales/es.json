@@ -52,6 +52,13 @@
     "deleteConfirm": "¿Está seguro de que desea eliminar el proyecto \"{{name}}\"? Se eliminará del archivo de configuración.",
     "dangerZone": "Zona de peligro",
     "deleteHint": "Eliminar este proyecto de la configuración. Requiere reinicio.",
+    "enableTitle": "Habilitar proyecto",
+    "disableTitle": "Deshabilitar proyecto",
+    "enableDisableHint": "Omite este proyecto al iniciar sin eliminar su configuración. Requiere reinicio.",
+    "enableConfirm": "¿Habilitar el proyecto \"{{name}}\"? El demonio iniciará su motor tras el reinicio.",
+    "disableConfirm": "¿Deshabilitar el proyecto \"{{name}}\"? Se omitirá al iniciar y dejará de recibir mensajes tras el reinicio.",
+    "disabledBadge": "Deshabilitado",
+    "disabledBanner": "Este proyecto está deshabilitado. Se omite al iniciar y no tiene motor en ejecución. Habilítelo para volver a recibir mensajes.",
     "tabs": {
       "overview": "Resumen",
       "providers": "Proveedores",

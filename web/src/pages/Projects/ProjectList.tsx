@@ -7,6 +7,7 @@ import { listProjects, type ProjectSummary } from '@/api/projects';
 import PlatformSetupQR from './PlatformSetupQR';
 import PlatformManualForm from './PlatformManualForm';
 import { platformMeta } from '@/lib/platformMeta';
+import { cn } from '@/lib/utils';
 
 const AGENT_OPTIONS = [
   { key: 'claudecode', label: 'Claude Code' },
@@ -120,9 +121,11 @@ export default function ProjectList() {
         <EmptyState message={t('projects.noProjects')} icon={FolderKanban} />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {projects.map((p) => (
+          {projects.map((p) => {
+            const isDisabled = p.enabled === false;
+            return (
             <Link key={p.name} to={`/projects/${p.name}`}>
-              <Card hover className="h-full flex flex-col">
+              <Card hover className={cn('h-full flex flex-col', isDisabled && 'opacity-60')}>
                 <div className="flex items-start justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <Server size={18} className="text-gray-400" />
@@ -132,6 +135,9 @@ export default function ProjectList() {
                 </div>
                 <div className="flex flex-wrap gap-1.5 mb-3">
                   <Badge variant="info">{p.agent_type}</Badge>
+                  {isDisabled && (
+                    <Badge>{t('projects.disabledBadge', 'Disabled')}</Badge>
+                  )}
                   {p.platforms?.slice(0, 3).map((pl) => <Badge key={pl}>{pl}</Badge>)}
                   {(p.platforms?.length ?? 0) > 3 && (
                     <Badge>+{p.platforms!.length - 3}</Badge>
@@ -145,7 +151,8 @@ export default function ProjectList() {
                 </div>
               </Card>
             </Link>
-          ))}
+            );
+          })}
         </div>
       )}
 

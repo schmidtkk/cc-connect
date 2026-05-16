@@ -52,6 +52,13 @@
     "deleteConfirm": "確定要刪除專案「{{name}}」嗎？這將從設定檔中移除該專案。",
     "dangerZone": "危險操作",
     "deleteHint": "從設定檔中移除此專案，需要重新啟動服務。",
+    "enableTitle": "啟用專案",
+    "disableTitle": "停用專案",
+    "enableDisableHint": "在不刪除設定的前提下，讓此專案在啟動時被跳過。需要重新啟動服務生效。",
+    "enableConfirm": "確定要啟用專案「{{name}}」嗎？重新啟動後將啟動其引擎。",
+    "disableConfirm": "確定要停用專案「{{name}}」嗎？重新啟動後將不再啟動該專案，也不會接收訊息。",
+    "disabledBadge": "已停用",
+    "disabledBanner": "此專案已停用，啟動時會被跳過，目前沒有執行中的引擎。啟用後將重新開始接收訊息。",
     "tabs": {
       "overview": "總覽",
       "providers": "供應商",

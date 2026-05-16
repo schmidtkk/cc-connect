@@ -6,6 +6,10 @@ export interface ProjectSummary {
   platforms: string[];
   sessions_count: number;
   heartbeat_enabled: boolean;
+  // Resolved enable state (defaults to true when the field is absent in
+  // config.toml). Disabled projects appear in this list but have no engine,
+  // so platforms is empty and sessions_count is 0.
+  enabled?: boolean;
 }
 
 export interface PlatformConfigInfo {
@@ -21,6 +25,9 @@ export interface ProjectDetail {
   show_context_indicator?: boolean;
   reply_footer?: boolean;
   inject_sender?: boolean;
+  // Resolved enable state. When false, the project is in config.toml but has
+  // no running engine — engine-derived fields below may be empty/zero.
+  enabled?: boolean;
   provider_refs?: string[];
   platform_configs?: PlatformConfigInfo[];
   platforms: { type: string; connected: boolean }[];
@@ -49,6 +56,9 @@ export interface ProjectSettingsUpdate {
   show_context_indicator?: boolean;
   reply_footer?: boolean;
   inject_sender?: boolean;
+  // PATCH `enabled: false` to mute a project, true to re-enable. Returns
+  // restart_required:true; daemon restart is needed to actually start/stop the engine.
+  enabled?: boolean;
   platform_allow_from?: Record<string, string>;
 }
 

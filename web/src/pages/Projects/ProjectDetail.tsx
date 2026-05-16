@@ -83,6 +83,28 @@ export default function ProjectDetail() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // Enable/disable project (mutates config; engine start/stop needs restart)
+  const [togglingEnabled, setTogglingEnabled] = useState(false);
+
+  const handleToggleEnabled = async (next: boolean) => {
+    if (!name) return;
+    const confirmKey = next ? 'projects.enableConfirm' : 'projects.disableConfirm';
+    if (!window.confirm(t(confirmKey, { name }))) return;
+    setTogglingEnabled(true);
+    try {
+      const res = await updateProject(name, { enabled: next });
+      if (res && (res as any).restart_required && window.confirm(t('setup.restartAfterDelete'))) {
+        await restartSystem();
+        await waitForService(8000);
+      }
+      await fetchAll();
+    } catch (e: any) {
+      alert(e?.message || String(e));
+    } finally {
+      setTogglingEnabled(false);
+    }
+  };
+
   const handleDeleteProject = async () => {
     if (!name) return;
     setDeleting(true);
@@ -233,7 +255,29 @@ export default function ProjectDetail() {
         </Link>
         <h2 className="text-xl font-bold text-gray-900 dark:text-white">{name}</h2>
         {project && <Badge variant="info">{project.agent_type}</Badge>}
+        {project?.enabled === false && (
+          <Badge variant="default">{t('projects.disabledBadge', 'Disabled')}</Badge>
+        )}
       </div>
+
+      {/* Disabled banner: explains why engine-derived sections are empty and
+          offers the inline Enable action without scrolling to Danger Zone. */}
+      {project?.enabled === false && (
+        <Card>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-gray-700 dark:text-gray-300">
+              {t('projects.disabledBanner', 'This project is disabled. It is skipped at startup and has no running engine. Enable to start receiving messages again.')}
+            </p>
+            <Button
+              size="sm"
+              onClick={() => handleToggleEnabled(true)}
+              disabled={togglingEnabled}
+            >
+              <Play size={14} /> {t('projects.enableTitle', 'Enable')}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-2">
@@ -596,6 +640,36 @@ export default function ProjectDetail() {
         <Card>
           <h3 className="text-sm font-semibold text-red-600 dark:text-red-400 mb-3">{t('projects.dangerZone', 'Danger Zone')}</h3>
           <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-gray-700 dark:text-gray-300">
+                {project?.enabled === false
+                  ? t('projects.enableTitle', 'Enable project')
+                  : t('projects.disableTitle', 'Disable project')}
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                {t('projects.enableDisableHint', 'Skip this project at startup without removing its config. Requires restart.')}
+              </p>
+            </div>
+            {project?.enabled === false ? (
+              <Button
+                size="sm"
+                onClick={() => handleToggleEnabled(true)}
+                disabled={togglingEnabled}
+              >
+                <Play size={14} /> {t('projects.enableTitle', 'Enable')}
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleToggleEnabled(false)}
+                disabled={togglingEnabled}
+              >
+                <Pause size={14} /> {t('projects.disableTitle', 'Disable')}
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-200 dark:border-gray-800">
             <div>
               <p className="text-sm text-gray-700 dark:text-gray-300">{t('projects.deleteTitle')}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{t('projects.deleteHint', 'Remove this project from config. Requires restart.')}</p>
