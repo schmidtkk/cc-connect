@@ -2505,6 +2505,72 @@ func TestSaveProjectSettings_ExtraFields(t *testing.T) {
 	}
 }
 
+func TestSaveProjectSettings_Enabled(t *testing.T) {
+	configPath := writeConfigFixture(t, feishuConfigFixture)
+	patchConfigPath(t, configPath)
+
+	disabled := false
+	if err := SaveProjectSettings("alpha", ProjectSettingsUpdate{Enabled: &disabled}); err != nil {
+		t.Fatalf("SaveProjectSettings: %v", err)
+	}
+	cfg := readConfigFixture(t, configPath)
+	if cfg.Projects[0].Enabled == nil {
+		t.Fatal("Enabled = nil, want pointer to false")
+	}
+	if *cfg.Projects[0].Enabled != false {
+		t.Fatalf("Enabled = %v, want false", *cfg.Projects[0].Enabled)
+	}
+
+	enabled := true
+	if err := SaveProjectSettings("alpha", ProjectSettingsUpdate{Enabled: &enabled}); err != nil {
+		t.Fatalf("SaveProjectSettings (re-enable): %v", err)
+	}
+	cfg = readConfigFixture(t, configPath)
+	if cfg.Projects[0].Enabled == nil || *cfg.Projects[0].Enabled != true {
+		t.Fatalf("Enabled after re-enable = %v, want true", cfg.Projects[0].Enabled)
+	}
+}
+
+func TestLoad_EnabledDefaultsToNil(t *testing.T) {
+	configPath := writeConfigFixture(t, feishuConfigFixture)
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Projects[0].Enabled != nil {
+		t.Fatalf("Enabled = %v, want nil (default-enabled)", cfg.Projects[0].Enabled)
+	}
+}
+
+func TestListConfiguredProjects(t *testing.T) {
+	// Fixture with two projects: one default-enabled (no field), one explicitly disabled.
+	fixture := `
+[[projects]]
+name = "alpha"
+[projects.agent]
+type = "codex"
+
+[[projects]]
+name = "beta"
+enabled = false
+[projects.agent]
+type = "claudecode"
+`
+	configPath := writeConfigFixture(t, fixture)
+	patchConfigPath(t, configPath)
+
+	got := ListConfiguredProjects()
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2; got %+v", len(got), got)
+	}
+	if got[0].Name != "alpha" || got[0].AgentType != "codex" || got[0].Enabled != true {
+		t.Errorf("alpha = %+v, want {alpha codex true}", got[0])
+	}
+	if got[1].Name != "beta" || got[1].AgentType != "claudecode" || got[1].Enabled != false {
+		t.Errorf("beta = %+v, want {beta claudecode false}", got[1])
+	}
+}
+
 func TestGetProjectConfigDetails(t *testing.T) {
 	configPath := writeConfigFixture(t, feishuConfigFixture)
 	patchConfigPath(t, configPath)

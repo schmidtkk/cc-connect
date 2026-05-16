@@ -353,6 +353,11 @@ type ProjectConfig struct {
 	// (model/reasoning/usage/workdir, when available) to assistant replies.
 	ReplyFooter      *bool        `toml:"reply_footer,omitempty"`
 	InjectSender     *bool        `toml:"inject_sender,omitempty"`     // prepend sender identity (platform + user ID) to each message sent to the agent
+	// Enabled, when explicitly set to false, causes this project to be skipped
+	// at startup. Useful for muting a project without removing its config (deploy
+	// windows, staged rollouts, A/B). nil = enabled. Toggle from the web UI or
+	// `cc-connect project enable|disable <name>`; requires daemon restart.
+	Enabled          *bool        `toml:"enabled,omitempty"`
 	DisabledCommands []string     `toml:"disabled_commands,omitempty"` // commands to disable for this project (e.g. ["restart", "upgrade"])
 	AdminFrom        string       `toml:"admin_from,omitempty"`        // comma-separated user IDs allowed to run privileged commands; "*" = all allowed users
 	Users            *UsersConfig `toml:"users,omitempty"`             // per-user role config; nil = legacy behavior
@@ -2796,6 +2801,7 @@ type ProjectSettingsUpdate struct {
 	ShowContextIndicator *bool
 	ReplyFooter          *bool
 	InjectSender         *bool
+	Enabled              *bool
 	PlatformAllowFrom    map[string]string
 }
 
@@ -2881,6 +2887,10 @@ func SaveProjectSettings(projectName string, update ProjectSettingsUpdate) error
 			v := *update.InjectSender
 			proj.InjectSender = &v
 		}
+		if update.Enabled != nil {
+			v := *update.Enabled
+			proj.Enabled = &v
+		}
 		if update.WorkDir != nil || update.Mode != nil {
 			if proj.Agent.Options == nil {
 				proj.Agent.Options = map[string]any{}
@@ -2965,6 +2975,9 @@ func GetProjectConfigDetails(projectName string) map[string]any {
 		if p.InjectSender != nil {
 			result["inject_sender"] = *p.InjectSender
 		}
+		// enabled is always reported (resolved from nil → true) so the management
+		// API can render the toggle state without inspecting the raw pointer.
+		result["enabled"] = p.Enabled == nil || *p.Enabled
 		platConfigs := make([]map[string]any, len(p.Platforms))
 		for j, plat := range p.Platforms {
 			pc := map[string]any{"type": plat.Type}
@@ -2982,6 +2995,41 @@ func GetProjectConfigDetails(projectName string) map[string]any {
 		return result
 	}
 	return nil
+}
+
+// ConfiguredProject describes a project as it appears in config.toml, regardless
+// of whether the engine for it is currently running. Used by the management
+// server so the web UI can show disabled projects (which have no engine).
+type ConfiguredProject struct {
+	Name      string
+	AgentType string
+	Enabled   bool // resolved: nil pointer in config → true
+}
+
+// ListConfiguredProjects returns every project found in config.toml in the
+// order they are declared. Returns nil if the config cannot be read or parsed
+// (caller should fall back to its in-memory view).
+func ListConfiguredProjects() []ConfiguredProject {
+	if ConfigPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(ConfigPath)
+	if err != nil {
+		return nil
+	}
+	cfg := &Config{}
+	if err := toml.Unmarshal(data, cfg); err != nil {
+		return nil
+	}
+	out := make([]ConfiguredProject, 0, len(cfg.Projects))
+	for _, p := range cfg.Projects {
+		out = append(out, ConfiguredProject{
+			Name:      p.Name,
+			AgentType: p.Agent.Type,
+			Enabled:   p.Enabled == nil || *p.Enabled,
+		})
+	}
+	return out
 }
 
 // SaveProviderRefs updates provider_refs for a project.
