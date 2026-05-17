@@ -30,6 +30,25 @@ func TestStripAppMentionText(t *testing.T) {
 			in:   "run tests",
 			want: "run tests",
 		},
+		// The cases below pin the behavior the DM/message-event path relies on
+		// after the fix for issue #1 — a user typing "@bot hello" in a Slack DM
+		// arrives as a message event with text "<@BOT_ID> hello", and the agent
+		// must receive plain "hello", not the raw Slack mention syntax.
+		{
+			name: "dm-style bot mention prefix",
+			in:   "<@U0AFAPPGS0M> hello-test-2",
+			want: "hello-test-2",
+		},
+		{
+			name: "bot mention then unicode + emoji",
+			in:   "<@U0AFAPPGS0M> 你好 🎉",
+			want: "你好 🎉",
+		},
+		{
+			name: "mid-text mention NOT stripped (pin current behavior)",
+			in:   "hey <@U0AFAPPGS0M> please help",
+			want: "hey <@U0AFAPPGS0M> please help",
+		},
 	}
 
 	for _, tt := range tests {
