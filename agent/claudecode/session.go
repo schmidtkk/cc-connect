@@ -51,7 +51,7 @@ type claudeSession struct {
 	gracefulStopTimeout time.Duration
 }
 
-func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs []string, cliArgsFlag string, model, effort, sessionID, mode, systemPrompt string, allowedTools, disallowedTools []string, extraEnv []string, platformPrompt string, disableVerbose bool, spawnOpts core.SpawnOptions, maxContextTokens int) (*claudeSession, error) {
+func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs []string, cliArgsFlag string, model, effort, sessionID, mode, systemPrompt string, allowedTools, disallowedTools []string, extraEnv []string, platformPrompt, runtimeGuidanceFile string, disableVerbose bool, spawnOpts core.SpawnOptions, maxContextTokens int) (*claudeSession, error) {
 	sessionCtx, cancel := context.WithCancel(ctx)
 
 	// innerArgs are Claude Code CLI flags — when a wrapper is used with
@@ -93,6 +93,22 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 	if sysPrompt := core.AgentSystemPrompt(); sysPrompt != "" {
 		if platformPrompt != "" {
 			sysPrompt += "\n## Formatting\n" + platformPrompt + "\n"
+		}
+		// Append user-authored runtime guidance from
+		// ~/.cc-connect/CLAUDE.md (or platforms/<platform>.md override, or
+		// project-specific runtime_guidance_file). This is a soft no-op when
+		// no file exists. extraEnv already carries CC_PROJECT / CC_SESSION_KEY
+		// because the engine injected them via SetSessionEnv.
+		sessionKey := envValue(extraEnv, "CC_SESSION_KEY")
+		guidanceOpts := core.RuntimeGuidanceOpts{
+			OverridePath: runtimeGuidanceFile,
+			Project:      envValue(extraEnv, "CC_PROJECT"),
+			Platform:     core.PlatformFromSessionKey(sessionKey),
+			SessionKey:   sessionKey,
+			WorkDir:      workDir,
+		}
+		if guidance := core.RuntimeGuidance(guidanceOpts); guidance != "" {
+			sysPrompt += "\n## Runtime Guidance\n" + guidance + "\n"
 		}
 		innerArgs = append(innerArgs, "--append-system-prompt", sysPrompt)
 	}
@@ -780,4 +796,17 @@ func filterEnv(env []string, key string) []string {
 		}
 	}
 	return out
+}
+
+// envValue returns the value of key in env (a slice of "KEY=VALUE" strings),
+// or "" if missing. Last occurrence wins, matching os/exec semantics.
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	val := ""
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			val = e[len(prefix):]
+		}
+	}
+	return val
 }
