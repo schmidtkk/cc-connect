@@ -209,8 +209,14 @@ func (p *Platform) handleEvent(evt socketmode.Event) {
 				ts := ev.TimeStamp
 
 				images, audio, docFiles := p.processSlackFileShares(ev.Files)
-
-				if ev.Text == "" && len(images) == 0 && audio == nil && len(docFiles) == 0 {
+				// Strip the bot's own <@USER_ID> mention prefix that Slack
+				// includes in message events (DMs, thread replies) when the
+				// user types "@bot ...". Without this, the agent receives the
+				// raw mention syntax and treats it as a message directed at
+				// another participant — replying with NO_REPLY per the
+				// cc-connect system prompt. Mirrors the app_mention path above.
+				content := stripAppMentionText(ev.Text)
+				if content == "" && len(images) == 0 && audio == nil && len(docFiles) == 0 {
 					return
 				}
 
@@ -218,7 +224,7 @@ func (p *Platform) handleEvent(evt socketmode.Event) {
 					SessionKey: sessionKey, Platform: "slack",
 					UserID: ev.User, UserName: p.resolveUserName(ev.User),
 					ChatName: p.resolveChannelNameForMsg(ev.Channel),
-					Content:  ev.Text, Images: images, Files: docFiles, Audio: audio,
+					Content:  content, Images: images, Files: docFiles, Audio: audio,
 					MessageID: ts,
 					ReplyCtx:  replyContext{channel: ev.Channel, timestamp: assistantOrThreadTS(ev)},
 				}
