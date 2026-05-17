@@ -95,6 +95,9 @@ func main() {
 		case "project":
 			runProjectCommand(os.Args[2:])
 			return
+		case "prompt":
+			runPromptCommand(os.Args[2:])
+			return
 		case "send":
 			runSend(os.Args[2:])
 			return
@@ -1396,6 +1399,10 @@ Commands:
     enable <name>    Re-enable a previously disabled project (requires daemon restart)
     disable <name>   Mute a project without removing it from config (requires restart)
     list             List all configured projects with enabled/disabled status
+
+  prompt             Inspect the assembled system prompt for a project
+    show             Print AgentSystemPrompt + platform fmt + runtime guidance
+                     (--project, --platform, --config)
 
   feishu             Setup Feishu/Lark bot credentials
     setup            Smart setup (QR create or bind when --app is provided)
